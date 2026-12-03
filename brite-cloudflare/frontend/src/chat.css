@@ -62,10 +62,13 @@
 .chat-sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 @media(max-width: 760px) {
   .main:has(.conversation-workspace) { padding: 8px 12px 20px; }
-  .chat-layout { grid-template-columns: minmax(0,1fr); gap: 0; }
-  .chat-pane { height: max(390px, calc(100dvh - 184px)); border-radius: 14px; }
+  .chat-layout { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .chat-pane { height: max(365px, calc(100dvh - 223px)); border-radius: 14px; }
   .chat-heading { padding: 11px 15px; }
-  .chat-context { padding: 0 4px; }
+  .chat-context { display: contents; }
+  .chat-brief { order: -1; padding: 7px 4px 11px; border: 0; }
+  .chat-brief summary { min-height: 24px; font-size: .875rem; }
+  .chat-session { margin-inline: 4px; }
   .chat-back { margin-bottom: 5px; }
   .conversation-log .message.user { max-width: 88% !important; }
   .conversation-log .message.assistant { max-width: 100% !important; }

@@ -58,7 +58,8 @@ def run():
         for bucket in session.get('buckets',[]):
             result=call('POST','/workers/assets/upload?base64=true',auth=session['jwt'],files={h:hashed[h] for h in bucket})
             if result and result.get('jwt'): completion=result['jwt']
-        bindings=[{'name':'DB','type':'d1','id':db}]
+        bindings=[{'name':'DB','type':'d1','id':db},
+                  {'name':'MEDCRAWL_INCIDENTS','type':'service','service':'brite-incident-discovery','entrypoint':'ApprovedIncidents'}]
         bindings.extend({'name':name,'type':'plain_text','text':val} for name,val in {'APP_ORIGIN':origin,'ACCESS_ISSUER':issuer,'ACCESS_AUD':aud}.items())
         meta={'main_module':'src/entry.py','compatibility_date':'2026-11-26','compatibility_flags':['python_workers'],'bindings':bindings,'keep_bindings':['secret_text'],'assets':{'jwt':completion,'config':{'not_found_handling':'single-page-application','run_worker_first':['/api/*']}}}
         parts=[('metadata',(None,json.dumps(meta),'application/json'))]

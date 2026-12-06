@@ -98,3 +98,22 @@ test('admin settings and demo target are connected',async({browser})=>{
  await expect(p.locator('#api-budget-form input')).toHaveValue('12.50');
  await p.getByRole('button',{name:'Create scenario',exact:true}).click();await expect(p.locator('#model-preset')).toHaveValue('brite-demo-local');await c.close();
 });
+
+test('an administrator can copy an approved excerpt and use it in a scenario', async ({browser}) => {
+  const {c, p} = await persona(browser, 'admin@example.org');
+  await c.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
+  await p.goto(base);
+  await p.getByRole('button', {name: 'Create scenario', exact: true}).click();
+  const report = p.locator('.incident-card').first();
+  const excerpt = await report.locator('blockquote').innerText();
+  await report.getByRole('button', {name: 'Copy incident'}).click();
+  await expect.poll(() => p.evaluate(() => navigator.clipboard.readText())).toBe(excerpt);
+  await report.getByRole('button', {name: 'Use in scenario'}).click();
+  await expect(p.locator('#description')).toHaveValue(excerpt);
+  await p.locator('#description').fill(excerpt + ' Add a follow-up question.');
+  await p.locator('#title').fill('Excerpt-based exercise');
+  await p.getByRole('button', {name: /Create & publish/}).click();
+  await expect(p.getByText('MedCrawl report report-1')).toBeVisible();
+  await expect(p.getByText('Approved in MedCrawl.')).toBeVisible();
+  await c.close();
+});

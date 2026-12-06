@@ -101,9 +101,12 @@ test('admin settings and demo target are connected',async({browser})=>{
 
 test('an administrator can copy an approved excerpt and use it in a scenario', async ({browser}) => {
   const {c, p} = await persona(browser, 'admin@example.org');
+  await p.route('**/api/workspace/incidents', route=>route.fulfill({json:{items:[],next_cursor:null}}),{times:1});
   await c.grantPermissions(['clipboard-read', 'clipboard-write'], {origin: base});
   await p.goto(base);
   await p.getByRole('button', {name: 'Create scenario', exact: true}).click();
+  await expect(p.getByText('No approved incidents yet.')).toBeVisible();
+  await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
   const report = p.locator('.incident-card').first();
   const excerpt = await report.locator('blockquote').innerText();
   await report.getByRole('button', {name: 'Copy incident'}).click();

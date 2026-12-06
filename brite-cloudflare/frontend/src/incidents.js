@@ -3,7 +3,7 @@ import {escapeHTML as esc} from './helpers.js';
 export const incidentPanel = `<section class="panel incident-library" aria-labelledby="incident-heading">
   <header><div><div class="eyebrow">MedCrawl</div><h2 id="incident-heading">Approved incidents</h2></div>
   <button type="button" class="btn small" data-feed="refresh">Refresh incidents</button></header>
-  <p class="muted">Choose an approved excerpt as a starting point for your scenario.</p>
+  <p class="muted">Excerpts appear here when a reviewer approves them for Red Teaming in MedCrawl.</p>
   <div class="incident-cards"></div><div class="incident-paging"></div>
   <p class="incident-status" role="status"></p><div class="incident-link"></div></section>`;
 

@@ -12,8 +12,9 @@ from src.app import app
 from http.cookies import SimpleCookie
 from starlette.responses import Response
 from tests.local_runtime import fake_provider
+from tests.test_incidents import Feed
 from types import SimpleNamespace
-env=SimpleNamespace(DB=d,APP_ORIGIN='http://127.0.0.1:8765',OPENAI_API_KEY='',ANTHROPIC_API_KEY='')
+env=SimpleNamespace(DB=d,MEDCRAWL_INCIDENTS=Feed(),APP_ORIGIN='http://127.0.0.1:8765',OPENAI_API_KEY='',ANTHROPIC_API_KEY='')
 static=StaticFiles(directory=Path(__file__).resolve().parents[1]/'frontend'/'dist',html=True)
 async def serve(scope,receive,send):
     if scope['type']=='lifespan':

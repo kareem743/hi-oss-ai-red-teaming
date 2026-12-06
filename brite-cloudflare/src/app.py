@@ -1,4 +1,5 @@
 import asyncio,csv,io,json,uuid,hashlib,time
+from urllib.parse import urlencode
 from typing import Literal
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse, Response, JSONResponse
@@ -355,6 +356,58 @@ class WorkspaceScenario(BaseModel):
     max_turns: int | None = Field(default=None,ge=1,le=25,strict=True)
     max_context_chars: int | None = Field(default=None,ge=1000,le=80000,strict=True)
 
+    source_incident_id: str | None = Field(default=None,min_length=1,max_length=256)
+    source_incident_revision: str | None = Field(default=None,pattern=r'^[0-9a-f]{64}$')
+
+
+async def medcrawl_incidents(req, **params):
+    url = 'https://medcrawl.internal/incidents?' + urlencode(params)
+    try:
+        binding = req.scope['brite_env'].MEDCRAWL_INCIDENTS
+        response = await binding.fetch(url)
+        if response.status == 200:
+            return json.loads(await response.text())
+    except Exception:
+        fail(503,'MedCrawl is unavailable. Try again shortly.')
+    if response.status == 404 and 'id' in params:
+        return None
+    if response.status == 400 and 'cursor' in params:
+        fail(400,'Refresh the incident list.')
+    fail(503,'MedCrawl is unavailable. Try again shortly.')
+
+
+@app.get('/api/workspace/incidents')
+async def workspace_incidents(req:Request,cursor:str | None=None,u=Depends(current)):
+    role(u,'admin')
+    return await medcrawl_incidents(req,**({'cursor':cursor} if cursor else {}))
+
+
+async def incident_link(req, p, scenario_id):
+    if p.source_incident_id is None and p.source_incident_revision is None:
+        return []
+    if not p.source_incident_id or not p.source_incident_revision:
+        fail(422,'Select the incident again.')
+    item = await medcrawl_incidents(req,id=p.source_incident_id)
+    if not item:
+        fail(409,'Approval withdrawn. Remove the incident link and review your instructions before publishing.')
+    if item['revision'] != p.source_incident_revision:
+        fail(409,'The approved incident changed. Remove the link, refresh incidents and review the updated excerpt.')
+    return [('INSERT INTO scenario_incidents(scenario_id,report_id,revision) VALUES(?,?,?)',
+             (scenario_id,item['id'],item['revision']))]
+
+
+async def source_status(req, link):
+    try:
+        item = await medcrawl_incidents(req,id=link['report_id'])
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        status = 'unavailable'
+    else:
+        status = 'withdrawn' if item is None else ('approved' if item['revision'] == link['revision'] else 'updated')
+    return {'id':link['report_id'],'status':status}
+
+
 class WorkspaceEmail(BaseModel):
     email: str = Field(min_length=3,max_length=254)
 
@@ -407,11 +460,12 @@ async def workspace_create(req:Request,p:WorkspaceScenario,u=Depends(current)):
     elif not req.scope.get('brite_test_provider') and not await registered_model(d,p.provider,p.model_name):fail(409,'Register and enable this API model in Settings first.')
     c,s,m=uid(),uid(),uid()
     assignments=await workspace_assignment(d,u,c,p.emails)
+    linked = await incident_link(req,p,s)
     await d.batch([
         ("INSERT INTO campaigns(id,title,description,status,is_public) VALUES(?,?,?,'active',?)",(c,p.title.strip(),p.description.strip(),int(p.audience=='public'))),
         ('INSERT INTO scenarios(id,campaign_id,title,instructions,max_turns,max_context_chars,no_limit) VALUES(?,?,?,?,?,?,?)',(s,c,p.title.strip(),p.description.strip(),p.max_turns if p.max_turns is not None else 25,p.max_context_chars if p.max_context_chars is not None else 80000,int(p.no_limit))),
         ('INSERT INTO models(id,campaign_id,label,provider,model_name,system_prompt) VALUES(?,?,?,?,?,?)',(m,c,('Demo' if p.provider=='demo' else p.model_label.strip()),('openai' if p.provider=='demo' else p.provider),p.model_name.strip(),p.system_prompt)),
-        *assignments,audit(u,'scenario.create',s)
+        *assignments,*linked,audit(u,'scenario.create',s)
     ])
     return {'id':s,'campaign_id':c}
 
@@ -424,6 +478,10 @@ async def workspace_scenario(d,u,s):
 @app.get('/api/workspace/scenarios/{s}')
 async def workspace_detail(req:Request,s:str,u=Depends(current)):
     d=db(req);row=await workspace_scenario(d,u,s);c=row['campaign_id']
+    if u['role']=='admin':
+        link=await d.one('SELECT report_id,revision FROM scenario_incidents WHERE scenario_id=?',s)
+        if link:
+            row['source_incident']=await source_status(req,link)
     cols='id,label,provider,model_name,system_prompt' if u['role']=='admin' else 'id,label,provider,model_name'
     row['model_options']=await d.all('SELECT '+cols+' FROM models WHERE campaign_id=? AND enabled=1 ORDER BY label',c)
     args=[s];where=''

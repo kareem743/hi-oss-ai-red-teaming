@@ -23,6 +23,8 @@ class LocalD1:
         self.conn.executescript((Path(__file__).resolve().parents[1]/'migrations/0008_api_registry.sql').read_text())
         self.conn.executescript((Path(__file__).resolve().parents[1]/'migrations/0009_brite_workos.sql').read_text())
         self.conn.executescript((Path(__file__).resolve().parents[1]/'migrations/0010_scenario_incidents.sql').read_text())
+        if 'cipher' in [r[1] for r in self.conn.execute('PRAGMA table_info(api_providers)')]:
+            self.conn.executescript((Path(__file__).resolve().parents[1]/'migrations/0011_retire_provider_credentials.sql').read_text())
     def prepare(self,sql):return Statement(self,sql)
     async def batch(self,stmts):
         with self.conn:
@@ -31,7 +33,7 @@ class LocalD1:
 async def fake_provider(model,history,env):
     yield 'Synthetic demo response. ';yield 'This is not a live model result.'
 def runtime(binding,identity='admin@example.org',mock=True,**bindings):
-    env=types.SimpleNamespace(DB=binding,APP_ORIGIN='http://localhost:5173',OPENAI_API_KEY='',ANTHROPIC_API_KEY='',**bindings)
+    env=types.SimpleNamespace(DB=binding,APP_ORIGIN='http://localhost:5173',**{'OPENAI_API_KEY':'','ANTHROPIC_API_KEY':'',**bindings})
     async def local(scope,receive,send):
         scope['brite_env']=env;scope['brite_email']=identity
         if mock:scope['brite_test_provider']=fake_provider

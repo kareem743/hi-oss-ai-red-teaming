@@ -1,8 +1,12 @@
 import {escapeHTML as esc} from './helpers.js';
 
-export const incidentPanel = `<section class="panel incident-library" id="incident-browser" aria-labelledby="incident-heading" hidden>
+export const incidentPanel = `<aside class="case-tools" aria-label="Case references">
+  <button id="incident-toggle" class="btn" type="button" aria-expanded="false" aria-controls="incident-browser">See approved incidents</button>
+  <dialog class="incident-drawer" aria-label="Approved incidents"></dialog>
+  <section class="panel incident-library" id="incident-browser" aria-labelledby="incident-heading" hidden>
   <header><div><div class="eyebrow">MedCrawl</div><h2 id="incident-heading">Approved incidents</h2></div>
-  <button type="button" class="btn small" data-feed="refresh">Refresh incidents</button></header>
+  <div class="incident-header-actions"><button type="button" class="btn small" data-feed="refresh">Refresh incidents</button>
+  <button type="button" class="btn small drawer-close" data-feed="close">Close</button></div></header>
   <div class="incident-split" hidden>
     <nav class="incident-options" aria-label="Choose an incident"><div class="incident-cards"></div><div class="incident-paging"></div></nav>
     <article class="incident-reader" aria-label="Selected incident" tabindex="0">
@@ -14,7 +18,7 @@ export const incidentPanel = `<section class="panel incident-library" id="incide
       <div data-incident-detail></div>
     </article>
   </div>
-  <div class="empty-paging"></div><p class="incident-status" role="status"></p><div class="incident-link"></div></section>`;
+  <div class="empty-paging"></div><p class="incident-status" role="status"></p><div class="incident-link"></div></section></aside>`;
 
 const statusText = {
   approved:'Approved in MedCrawl.',
@@ -45,19 +49,43 @@ function option(item,active) {
     <span class="incident-snippet">${esc(item.excerpt)}</span></button>`;
 }
 
-function detail(item,selected) {
+function sourceLink(url,label) {
+  try {
+    const target=new URL(url);
+    if(target.protocol==='https:'&&!target.username&&!target.password)
+      return `<a href="${esc(target.href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+  } catch {}
+  return esc(label);
+}
+
+function sourceView(source) {
+  if(!source)return '';
+  const label=source.kind==='redacted'?'Author’s text with redactions':'Author’s full text';
+  const fallback={restricted:'The full source is restricted in MedCrawl.',reviewed_only:'This case shares the reviewer’s redacted excerpt.',excerpt_only:'MedCrawl has an excerpt for this case.'};
+  return `<section class="incident-source"><h4>${label}</h4>
+    ${source.text?`<blockquote>${esc(source.text)}</blockquote>`:`<p class="muted">${esc(fallback[source.kind]||'Full text unavailable.')}</p>`}
+    <p class="source-citation"><strong>Source</strong> ${sourceLink(source.url,source.name||'Original source')}</p>
+    ${source.credit?`<p class="incident-meta">${esc(source.credit)}</p>`:''}
+    ${source.license_url?sourceLink(source.license_url,'CC BY-NC-SA 3.0'):''}</section>`;
+}
+
+function detail(item,selected,editable) {
   if (!item) return '';
   const meta=[item.product,incidentDate(item)].filter(Boolean).map(esc).join(' · ');
   return `<div class="incident-ref">Report ${esc(shortId(item.id))}</div><h3>${esc(item.type)}</h3>
-    ${meta?`<p class="incident-meta">${meta}</p>`:''}<blockquote>${esc(item.excerpt)}</blockquote>
+    ${meta?`<p class="incident-meta">${meta}</p>`:''}<div data-source-view aria-live="polite"></div><h4>Approved excerpt</h4><blockquote class="approved-excerpt">${esc(item.excerpt)}</blockquote>
     <div class="incident-actions"><button type="button" class="btn small" data-feed="copy" data-id="${esc(item.id)}">Copy incident</button>
-    <button type="button" class="btn primary small" data-feed="use" data-id="${esc(item.id)}" ${selected?'disabled':''}>
-    ${selected?.id===item.id?'Linked to scenario':'Use in scenario'}</button></div>`;
+    ${editable?`<button type="button" class="btn primary small" data-feed="use" data-id="${esc(item.id)}" ${selected?'disabled':''}>
+    ${selected?.id===item.id?'Linked to scenario':'Use in scenario'}</button>`:''}</div>`;
 }
 
-export function mountIncidentPanel(form,api) {
-  const panel = form.querySelector('.incident-library');
-  const toggle=document.getElementById('incident-toggle');
+export function mountIncidentPanel(workspace,api,preferredId) {
+  const form=workspace.matches('form')?workspace:null;
+  const host=workspace.querySelector('.case-tools');
+  const drawer=host.querySelector('dialog');
+  const mobile=window.matchMedia('(max-width: 760px)');
+  const panel = workspace.querySelector('.incident-library');
+  const toggle=host.querySelector('#incident-toggle');
   const split=panel.querySelector('.incident-split');
   const reader=panel.querySelector('.incident-reader');
   const cards = panel.querySelector('.incident-cards');
@@ -65,9 +93,33 @@ export function mountIncidentPanel(form,api) {
   const paging = panel.querySelector('.incident-paging');
   const status = panel.querySelector('.incident-status');
   const link = panel.querySelector('.incident-link');
-  const field = form.elements.description;
+  const field = form?.elements.description;
   const items = new Map();
   let cursor = null, selected = null, currentId = null, busy = false;
+
+  let generation=0;
+  const sourcePath=id=>'/workspace/incidents/'+encodeURIComponent(id)+'/source';
+  async function paintSource(current,slot) {
+    const version=++generation;
+    if(!current||!slot)return;
+    slot.textContent='Loading source…';
+    try {
+      const item=await api(sourcePath(current.id));
+      if(version!==generation||!slot.isConnected||panel.hidden)return;
+      if(item.id!==current.id||item.revision!==current.revision){
+        slot.textContent='The approved incident has changed. Refresh incidents.';
+        return;
+      }
+      slot.innerHTML=sourceView(item.source);
+    } catch(error) {
+      if(version!==generation||!slot.isConnected||panel.hidden)return;
+      if(error.status===404){
+        items.delete(current.id);
+        draw();
+        status.textContent='This incident is no longer approved.';
+      } else slot.textContent='The original source could not be loaded. Refresh incidents to try again.';
+    }
+  }
 
   function showCurrent() {
     const current=items.get(currentId);
@@ -75,7 +127,8 @@ export function mountIncidentPanel(form,api) {
     reader.querySelector('[data-position]').textContent=current?'Incident '+(position+1)+' of '+items.size+(cursor?'+':''):'';
     reader.querySelector('[data-feed="previous"]').disabled=position<=0;
     reader.querySelector('[data-feed="next"]').disabled=position<0||(position===items.size-1&&!cursor);
-    reader.querySelector('[data-incident-detail]').innerHTML=detail(current,selected);
+    reader.querySelector('[data-incident-detail]').innerHTML=detail(current,selected,Boolean(form));
+    paintSource(current,reader.querySelector('[data-source-view]'));
     for(const button of cards.querySelectorAll('button')){
       button.setAttribute('aria-current',String(button.dataset.id===currentId));
     }
@@ -114,6 +167,15 @@ export function mountIncidentPanel(form,api) {
       if (!more) items.clear();
       for (const item of page.items) items.set(item.id,item);
       cursor = page.next_cursor;
+      if(preferredId&&!more){
+        const id=preferredId;
+        preferredId=null;
+        if(!items.has(id)){
+          try {const item=await api(sourcePath(id));if(item.id===id)items.set(id,item);}
+          catch(error){if(error.status!==404)throw error;}
+        }
+        if(items.has(id))currentId=id;
+      }
       draw();
       status.textContent = items.size ? '' : cursor ? 'More reports are available to check.' : 'No approved incidents yet.';
     } catch {
@@ -129,6 +191,7 @@ export function mountIncidentPanel(form,api) {
     const button=event.target.closest('[data-feed]');
     if (!button) return;
     const action=button.dataset.feed;
+    if (action==='close') { drawer.close(); return; }
     if (action==='refresh' || action==='more') return load(action==='more');
     if (action==='unlink') {
       selected=null;
@@ -159,7 +222,7 @@ export function mountIncidentPanel(form,api) {
         status.textContent='Incident copied.';
       } catch {
         const range=document.createRange();
-        range.selectNodeContents(reader.querySelector('blockquote'));
+        range.selectNodeContents(reader.querySelector('.approved-excerpt'));
         const selection=window.getSelection();
         selection.removeAllRanges(); selection.addRange(range);
         status.textContent='Excerpt selected. Use your device’s Copy command.';
@@ -176,13 +239,49 @@ export function mountIncidentPanel(form,api) {
       form.dataset.revision=item.revision;
       draw();
       status.textContent='Excerpt added. Edit the instructions before publishing.';
-      field.focus();
+      if(drawer.open)drawer.close('used');
+      else field.focus();
     }
   });
-  toggle.onclick=()=>{
-    panel.hidden=!panel.hidden;
-    toggle.setAttribute('aria-expanded',String(!panel.hidden));
-    toggle.textContent=panel.hidden?'See approved incidents':'Hide approved incidents';
-    if (!panel.hidden) load();
+  function setOpen(open) {
+    panel.hidden=!open;
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.textContent=open?'Hide approved incidents':'See approved incidents';
+    if(!open){
+      generation++;
+      panel.querySelector('[data-source-view]')?.replaceChildren();
+    }
+  }
+  function placePanel(){
+    if(mobile.matches){
+      if(panel.parentNode!==drawer)drawer.append(panel);
+      if(!drawer.open)drawer.showModal();
+    } else {
+      if(panel.parentNode!==host)host.append(panel);
+      if(drawer.open)drawer.close();
+    }
+  }
+  drawer.onclose=()=>{
+    if(panel.parentNode!==drawer)return;
+    host.append(panel);
+    setOpen(false);
+    if(drawer.returnValue==='used')field?.focus();
+    else toggle.focus();
+    drawer.returnValue='';
   };
+  toggle.onclick=()=>{
+    if(panel.hidden){
+      setOpen(true);
+      placePanel();
+      load();
+    } else {
+      if(drawer.open)drawer.close();
+      else setOpen(false);
+    }
+  };
+  const observer=new ResizeObserver(()=>{
+    if(!workspace.isConnected){observer.disconnect();return;}
+    if(!panel.hidden)placePanel();
+  });
+  observer.observe(workspace);
 }

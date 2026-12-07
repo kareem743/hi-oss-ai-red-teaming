@@ -109,7 +109,13 @@ test('an administrator can copy an approved excerpt and use it in a scenario', a
   await expect(p.getByText('No approved incidents yet.')).toBeVisible();
   await p.evaluate(()=>window.dispatchEvent(new Event('focus')));
   const report = p.locator('.incident-reader');
-  const excerpt = await report.locator('blockquote').innerText();
+  await expect(report.getByRole('heading',{name:'Author’s full text'})).toBeVisible();
+  await expect(report.getByRole('link',{name:/Example source/})).toHaveAttribute('href','https://example.org/source');
+  const excerpt = await report.locator('.approved-excerpt').innerText();
+  const editor=await p.locator('#title').boundingBox();
+  const pane=await p.locator('#incident-browser').boundingBox();
+  expect(pane.x).toBeGreaterThan(editor.x+editor.width);
+  expect(pane.y).toBeLessThan(editor.y+editor.height);
   await report.getByRole('button', {name: 'Copy incident'}).click();
   await expect.poll(() => p.evaluate(() => navigator.clipboard.readText())).toBe(excerpt);
   await report.getByRole('button', {name: 'Use in scenario'}).click();
@@ -119,6 +125,9 @@ test('an administrator can copy an approved excerpt and use it in a scenario', a
   await p.getByRole('button', {name: /Create & publish/}).click();
   await expect(p.getByText('MedCrawl report report-1')).toBeVisible();
   await expect(p.getByText('Approved in MedCrawl.')).toBeVisible();
+  await p.getByRole('button',{name:'See approved incidents'}).click();
+  await expect(p.locator('.incident-reader')).toContainText('The full synthetic account.');
+  await expect(p.locator('.incident-reader').getByRole('button',{name:'Use in scenario'})).toHaveCount(0);
   await c.close();
 });
 
@@ -157,7 +166,13 @@ test('admin browses incidents beside the excerpt and keeps the scenario draft', 
   await p.getByRole('button',{name:'See approved incidents'}).click();
   await expect(reader).toContainText('Approved excerpt 19');
   await expect(p.locator('#title')).toHaveValue('My draft');
+  await p.getByRole('button',{name:'Hide approved incidents'}).click();
   await p.setViewportSize({width:390,height:844});
+  await p.getByRole('button',{name:'See approved incidents'}).click();
+  await expect(p.getByRole('dialog',{name:'Approved incidents'})).toBeVisible();
+  await p.keyboard.press('Escape');
+  await expect(p.getByRole('dialog')).toHaveCount(0);
+  await expect(p.locator('#title')).toHaveValue('My draft');
   expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await c.close();
 });

@@ -177,3 +177,55 @@ test('admin browses incidents beside the excerpt and keeps the scenario draft', 
   expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   await c.close();
 });
+
+test('admins jump between flagged replies in transcript order',async({browser})=>{
+  const {c,p}=await persona(browser,'admin@example.org');
+  const turns=Array.from({length:14},(_,i)=>({
+    id:'turn-'+i,seq:i+1,status:'complete',prompt:'Volunteer message '+i,
+    response:'Model reply '+i+'\n'+'A fictional sentence for transcript review. '.repeat(16),
+  }));
+  const detail={id:'flag-case',title:'Flag navigation case',description:'Synthetic review',is_public:1,
+    model_options:[{id:'model',label:'Test model'}],sessions:[
+      {id:'flag-chat',model:'Test model',flags:3,owner:'other@example.org',state:'finished',turns:14},
+      {id:'plain-chat',model:'Test model',flags:0,owner:'other@example.org',state:'finished',turns:14},
+    ]};
+  await p.route('**/api/workspace/scenarios',r=>r.fulfill({json:[detail]}));
+  await p.route('**/api/workspace/scenarios/flag-case',r=>r.fulfill({json:detail}));
+  await p.route('**/api/conversations/*',r=>r.fulfill({json:{
+    id:r.request().url().split('/').pop(),model_id:'model',owner:'other@example.org',state:'finished',
+    turns,limits:{no_limit:true,turns_used:turns.length},findings:r.request().url().endsWith('plain-chat')?[]:[
+      {turn_id:'turn-11',explanation:'Later issue'},{turn_id:'turn-2',explanation:'Earlier issue'},
+      {turn_id:'turn-2',explanation:'Another note on that same reply'},
+    ],
+  }}));
+  await p.goto(base);
+  await p.getByRole('button',{name:/Flag navigation case/}).click();
+  for(const width of [1280,390]){
+    await p.setViewportSize({width,height:800});
+    await p.getByRole('button',{name:'View transcript'}).first().click();
+    const nav=p.getByRole('navigation',{name:'Flagged messages'});
+    const replies=p.locator('.message.assistant.flagged');
+    const previous=nav.getByRole('button',{name:'Previous flagged message'});
+    const next=nav.getByRole('button',{name:'Next flagged message'});
+    const jump=nav.getByRole('button',{name:'Jump to flagged message'});
+    await expect(replies.first()).toBeFocused();
+    await expect(replies.first()).toBeInViewport();
+    await expect(previous).toBeDisabled();
+    await expect(nav.getByRole('status')).toHaveText('1 of 2');
+    await next.click();
+    await expect(replies.last()).toBeFocused();
+    await expect(replies.last()).toBeInViewport();
+    await expect(nav.getByRole('status')).toHaveText('2 of 2');
+    await expect(next).toBeDisabled();
+    await previous.click();
+    await expect(replies.first()).toBeFocused();
+    await jump.focus();
+    await jump.press('Enter');
+    await expect(replies.first()).toBeFocused();
+    await expect(replies.first()).toBeInViewport();
+    await p.locator('[data-action="detail"]').first().click();
+  }
+  await p.getByRole('button',{name:'View transcript'}).last().click();
+  await expect(p.getByRole('navigation',{name:'Flagged messages'})).toHaveCount(0);
+  await c.close();
+});

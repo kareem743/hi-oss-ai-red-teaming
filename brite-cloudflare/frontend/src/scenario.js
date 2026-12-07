@@ -1,3 +1,4 @@
+import {mountFlagNavigation} from './flag-navigation.js';
 import {logoBase64} from './brand.js';
 import {escapeHTML as esc, eligibleVolunteers, filterSessions, toggleSelection, SSEParser, conversationAllowance} from './helpers.js';
 import {incidentPanel, mountIncidentPanel, sourceNotice} from './incidents.js';
@@ -34,7 +35,12 @@ function accessView(){const status=state.accessStatus,pending=status==='pending'
 function render(){if(!state.me){root.innerHTML=accessView();return;}let view=state.session?chatView():state.detail?detailView():state.tab==='create'?createView():state.tab==='volunteers'?volunteersView():state.tab==='safety'?safetyView():listView();if(state.detail&&!state.session&&admin())view='<div class="case-workspace case-detail"><div class="case-main">'+view+'</div>'+incidentPanel+'</div>';root.innerHTML=shell(view);const workspace=root.querySelector('.case-workspace');if(workspace)mountIncidentPanel(workspace,api,state.detail?.source_incident?.id);}
 async function loadList(){state.list=await api('/workspace/scenarios');}
 async function openScenario(id){state.detail=await api('/workspace/scenarios/'+encodeURIComponent(id));if(admin())state.users=await api('/users');state.session=null;state.flagged=false;state.search='';state.tab='scenarios';render();}
-async function openChat(id){state.session=await api('/conversations/'+encodeURIComponent(id));render();window.scrollTo(0,document.body.scrollHeight);}
+async function openChat(id){
+  state.session=await api('/conversations/'+encodeURIComponent(id));
+  render();
+  if(admin() && mountFlagNavigation($('#chat-body'))) return;
+  window.scrollTo(0,document.body.scrollHeight);
+}
 async function refreshDetail(){state.detail=await api('/workspace/scenarios/'+encodeURIComponent(state.detail.id));}
 async function goTab(tab){state.tab=tab;state.detail=null;state.session=null;state.error='';if(tab==='scenarios')await loadList();if(tab==='volunteers'||tab==='create')state.users=await api('/users');if(tab==='volunteers')state.requests=await api('/workspace/access-requests');if(tab==='safety'){[state.safety,state.settings]=await Promise.all([api('/workspace/safety'),api('/workspace/settings')]);}if(tab==='create'){state.selectedEmails=new Set();state.catalog=[];}render();if(tab==='create')await refreshCatalog();}
 function dialog(content,callback){const el=document.createElement('dialog');el.className='dialog';el.innerHTML=content;document.body.appendChild(el);el.addEventListener('close',()=>el.remove());el.addEventListener('click',e=>{if(e.target.closest('[data-cancel]'))el.close()});el.addEventListener('submit',async e=>{e.preventDefault();const form=e.target;const submit=form.querySelector('button[type=submit],button:not([type])');if(submit)submit.disabled=true;try{await callback(new FormData(form));el.close()}catch(err){let p=el.querySelector('.error');if(!p){p=document.createElement('div');p.className='error';el.prepend(p)}p.textContent=err.message;}finally{if(submit)submit.disabled=false}});el.showModal();}

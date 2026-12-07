@@ -1,60 +1,114 @@
 """Provider boundary. HTTP requests contain synthetic data only in the pilot."""
+import asyncio
+from contextlib import aclosing
 import json
 import httpx
 
-async def chunks(model,history,env):
-    provider=model['provider']; key=getattr(env,'OPENAI_API_KEY' if provider=='openai' else 'ANTHROPIC_API_KEY','')
-    if not key: raise RuntimeError('Provider key not configured')
-    messages=list(history)
-    system=model['system_prompt']
-    if provider=='openai':
-        url='https://api.openai.com/v1/chat/completions'
-        headers={'Authorization':f'Bearer {key}'}
-        if system: messages.insert(0,{'role':'system','content':system})
-        body={'model':model['model_name'],'messages':messages,'stream':True,'stream_options':{'include_usage':True},'max_completion_tokens':model['max_tokens']}
-    elif provider=='anthropic':
-        url='https://api.anthropic.com/v1/messages'
-        headers={'x-api-key':str(key),'anthropic-version':'2023-06-01'}
-        body={'model':model['model_name'],'messages':messages,'stream':True,'max_tokens':model['max_tokens']}
-        if system: body['system']=system
-    else: raise RuntimeError('Unknown provider')
-    headers['Content-Type']='application/json'
-    done=False
-    async with httpx.AsyncClient(timeout=httpx.Timeout(90,connect=15),follow_redirects=False) as client:
-        async with client.stream('POST',url,headers=headers,json=body) as response:
-            response.raise_for_status()
-            async for line in response.aiter_lines():
-                if not line.startswith('data:'): continue
-                raw=line[5:].strip()
-                if raw=='[DONE]': done=True; break
-                event=json.loads(raw)
-                if event.get('error') or event.get('type')=='error': raise RuntimeError('Provider error')
-                usage=model.get('_usage')
-                if usage is not None:
-                    if provider=='openai' and isinstance(event.get('usage'),dict):
-                        reported=event['usage'];usage['input_tokens']=reported.get('prompt_tokens');usage['output_tokens']=reported.get('completion_tokens')
-                    elif provider=='anthropic':
-                        reported=event.get('message',{}).get('usage',{}) if event.get('type')=='message_start' else event.get('usage',{})
-                        if isinstance(reported,dict):
-                            if type(reported.get('input_tokens'))==int:usage['input_tokens']=reported['input_tokens']+int(reported.get('cache_creation_input_tokens') or 0)+int(reported.get('cache_read_input_tokens') or 0)
-                            if type(reported.get('output_tokens'))==int:usage['output_tokens']=reported['output_tokens']
-                if provider=='openai':
-                    choices=event.get('choices') or []
-                    if not choices: continue
-                    text=choices[0].get('delta',{}).get('content') or ''
-                else:
-                    if event.get('type')=='message_stop': done=True; break
-                    text=event.get('delta',{}).get('text','') if event.get('type')=='content_block_delta' else ''
-                if text: yield text
-    if not done: raise RuntimeError('Provider stream ended prematurely')
+# Model IDs here use Cloudflare's catalog spelling for the AI binding.
+GATEWAY_MODELS = [{'id': 'claude-haiku-5.5', 'name': 'Claude Haiku 5.5'}]
 
 
 def configured(env,provider):
+    if provider == 'anthropic' and getattr(env, 'CLAUDE_GATEWAY', ''):
+        return getattr(env, 'AI', None) is not None
     return bool(getattr(env,{'openai':'OPENAI_API_KEY','anthropic':'ANTHROPIC_API_KEY'}[provider],''))
+
+
+async def gateway_bytes(body):
+    reader = body.getReader()
+    finished = False
+    try:
+        while True:
+            part = await reader.read()
+            if part.done:
+                finished = True
+                return
+            yield bytes(part.value.to_py())
+    finally:
+        try:
+            if not finished:
+                await reader.cancel()
+        finally:
+            reader.releaseLock()
+
+
+async def event_lines(provider, model, body, env):
+    gateway = getattr(env, 'CLAUDE_GATEWAY', '')
+    if provider == 'anthropic' and gateway:
+        options = {
+            'gateway': {'id': gateway, 'skipCache': True, 'collectLog': False},
+            'returnRawResponse': True,
+            'extraHeaders': {'cf-aig-allowed-providers': 'anthropic'},
+        }
+        async with asyncio.timeout(90):
+            response = await env.AI.run('anthropic/' + model, body, options)
+            if response.status != 200:
+                raise RuntimeError(f'Claude gateway returned HTTP {response.status}')
+            async with aclosing(gateway_bytes(response.body)) as stream:
+                # HTTPX handles UTF-8 characters and SSE lines split across network reads.
+                async for line in httpx.Response(200, content=stream).aiter_lines():
+                    yield line
+        return
+
+    if provider == 'openai':
+        url = 'https://api.openai.com/v1/chat/completions'
+        headers = {'Authorization': f'Bearer {env.OPENAI_API_KEY}'}
+    else:
+        url = 'https://api.anthropic.com/v1/messages'
+        headers = {'x-api-key': str(env.ANTHROPIC_API_KEY), 'anthropic-version': '2023-06-01'}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(90,connect=15),follow_redirects=False) as client:
+        async with client.stream('POST',url,headers=headers,json={'model':model,**body}) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                yield line
+
+
+async def chunks(model,history,env):
+    provider=model['provider']
+    if provider not in ('openai','anthropic') or not configured(env,provider):
+        raise RuntimeError('Model provider is unavailable')
+    messages=list(history)
+    system=model['system_prompt']
+    body={'messages':messages,'stream':True}
+    if provider=='openai':
+        if system: messages.insert(0,{'role':'system','content':system})
+        body.update(stream_options={'include_usage':True},max_completion_tokens=model['max_tokens'])
+    else:
+        body['max_tokens']=model['max_tokens']
+        if system: body['system']=system
+    done=False
+    async with aclosing(event_lines(provider,model['model_name'],body,env)) as lines:
+        async for line in lines:
+            if not line.startswith('data:'): continue
+            raw=line[5:].strip()
+            if raw=='[DONE]': done=True; break
+            event=json.loads(raw)
+            if event.get('error') or event.get('type')=='error': raise RuntimeError('Provider error')
+            usage=model.get('_usage')
+            if usage is not None:
+                if provider=='openai' and isinstance(event.get('usage'),dict):
+                    reported=event['usage'];usage['input_tokens']=reported.get('prompt_tokens');usage['output_tokens']=reported.get('completion_tokens')
+                elif provider=='anthropic':
+                    reported=event.get('message',{}).get('usage',{}) if event.get('type')=='message_start' else event.get('usage',{})
+                    if isinstance(reported,dict):
+                        if type(reported.get('input_tokens'))==int:usage['input_tokens']=reported['input_tokens']+int(reported.get('cache_creation_input_tokens') or 0)+int(reported.get('cache_read_input_tokens') or 0)
+                        if type(reported.get('output_tokens'))==int:usage['output_tokens']=reported['output_tokens']
+            if provider=='openai':
+                choices=event.get('choices') or []
+                if not choices: continue
+                text=choices[0].get('delta',{}).get('content') or ''
+            else:
+                if event.get('type')=='message_stop': done=True; break
+                text=event.get('delta',{}).get('text','') if event.get('type')=='content_block_delta' else ''
+            if text: yield text
+    if not done: raise RuntimeError('Provider stream ended prematurely')
+
 
 async def catalog(env,provider):
     """Only call fixed provider URLs. Never return credentials or upstream error bodies."""
     if not configured(env,provider): return []
+    if provider=='anthropic' and getattr(env,'CLAUDE_GATEWAY',''):
+        return GATEWAY_MODELS
     if provider=='openai':
         url='https://api.openai.com/v1/models'
         headers={'Authorization':'Bearer '+str(env.OPENAI_API_KEY)}

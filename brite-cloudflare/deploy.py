@@ -61,6 +61,9 @@ def run():
         bindings=[{'name':'DB','type':'d1','id':db},
                   {'name':'MEDCRAWL_INCIDENTS','type':'service','service':'brite-incident-discovery','entrypoint':'ApprovedIncidents'}]
         bindings.extend({'name':name,'type':'plain_text','text':val} for name,val in {'APP_ORIGIN':origin,'ACCESS_ISSUER':issuer,'ACCESS_AUD':aud}.items())
+        if gateway := os.environ.get('CLAUDE_GATEWAY'):
+            bindings.extend([{'name':'AI','type':'ai'},
+                             {'name':'CLAUDE_GATEWAY','type':'plain_text','text':gateway}])
         meta={'main_module':'src/entry.py','compatibility_date':'2026-11-26','compatibility_flags':['python_workers'],'bindings':bindings,'keep_bindings':['secret_text'],'assets':{'jwt':completion,'config':{'not_found_handling':'single-page-application','run_worker_first':['/api/*']}}}
         parts=[('metadata',(None,json.dumps(meta),'application/json'))]
         for name,data in source.items(): parts.append((name,(name,data,'text/x-python')))

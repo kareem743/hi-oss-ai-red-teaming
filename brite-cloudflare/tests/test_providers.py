@@ -57,3 +57,51 @@ def test_no_key_no_provider_request(monkeypatch):
     assert asyncio.run(providers.catalog(env,'openai'))==[]
     async def go():return [x async for x in providers.chunks(MODEL,HISTORY,env)]
     with pytest.raises(RuntimeError):asyncio.run(go())
+
+def test_claude_gateway_stream_preserves_usage_and_skips_direct_provider(monkeypatch):
+    from types import SimpleNamespace
+    events=[
+        {'type':'message_start','message':{'usage':{'input_tokens':23,'output_tokens':1}}},
+        {'type':'content_block_delta','delta':{'type':'text_delta','text':'café'}},
+        {'type':'message_delta','usage':{'output_tokens':4}},
+        {'type':'message_stop'},
+    ]
+    data=''.join('data: '+json.dumps(e,ensure_ascii=False)+'\n\n' for e in events).encode()
+    split=data.index('é'.encode())+1
+    class Reader:
+        def __init__(self):
+            self.parts=iter([data[:split],data[split:]])
+            self.released=False
+        async def read(self):
+            part=next(self.parts,None)
+            return SimpleNamespace(done=part is None,value=SimpleNamespace(to_py=lambda:part))
+        def releaseLock(self):self.released=True
+        async def cancel(self):pass
+    reader=Reader()
+    class AI:
+        async def run(self,name,body,options):
+            assert name=='anthropic/claude-haiku-5.5'
+            assert body=={'messages':HISTORY,'system':'Synthetic only','stream':True,'max_tokens':100}
+            assert options['gateway']=={'id':'brite-redteam','skipCache':True,'collectLog':False}
+            assert options['extraHeaders']=={'cf-aig-allowed-providers':'anthropic'}
+            return SimpleNamespace(status=200,body=SimpleNamespace(getReader=lambda:reader))
+    env=SimpleNamespace(AI=AI(),CLAUDE_GATEWAY='brite-redteam',ANTHROPIC_API_KEY='unused')
+    mock(monkeypatch,lambda req:pytest.fail('Unexpected direct HTTP request'))
+    model=dict(MODEL,provider='anthropic',model_name='claude-haiku-5.5',_usage={})
+    async def go():return [x async for x in providers.chunks(model,HISTORY,env)]
+    assert asyncio.run(go())==['café']
+    assert reader.released and model['_usage']=={'input_tokens':23,'output_tokens':4}
+    assert providers.configured(env,'anthropic')
+    assert {'id':'claude-haiku-5.5','name':'Claude Haiku 5.5'} in asyncio.run(providers.catalog(env,'anthropic'))
+
+def test_gateway_failure_and_missing_binding_do_not_fall_back(monkeypatch):
+    class AI:
+        async def run(self,*args):return SimpleNamespace(status=402)
+    mock(monkeypatch,lambda req:pytest.fail('Unexpected direct HTTP request'))
+    model=dict(MODEL,provider='anthropic',model_name='claude-haiku-5.5')
+    async def go(env):return [x async for x in providers.chunks(model,HISTORY,env)]
+    env=SimpleNamespace(AI=AI(),CLAUDE_GATEWAY='brite-redteam',ANTHROPIC_API_KEY='unused')
+    with pytest.raises(RuntimeError):asyncio.run(go(env))
+    del env.AI
+    assert not providers.configured(env,'anthropic')
+    with pytest.raises(RuntimeError):asyncio.run(go(env))

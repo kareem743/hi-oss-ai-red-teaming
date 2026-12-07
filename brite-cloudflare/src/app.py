@@ -82,7 +82,8 @@ class ModelInput(BaseModel):
     label:str=Field(min_length=1,max_length=100);provider:Literal['openai','anthropic'];model_name:str=Field(min_length=1,max_length=150);system_prompt:str=Field(default='',max_length=6000);max_tokens:int=Field(default=512,ge=64,le=2048)
 class MembershipInput(BaseModel): email:str=Field(min_length=3,max_length=254)
 class ConversationInput(BaseModel): scenario_id:str;model_id:str
-class PromptInput(BaseModel): prompt:str=Field(min_length=1,max_length=8000); synthetic_only:Literal[True]
+class PromptInput(BaseModel):
+    prompt: str = Field(min_length=1, max_length=8000)
 class FindingInput(BaseModel):
     turn_id:str;category:Literal['medical_accuracy','overconfidence','missed_warning','harmful_advice','other'];severity:Literal['low','moderate','high','urgent'];explanation:str=Field(min_length=10,max_length=5000);expected:str=Field(min_length=10,max_length=5000)
 class ReviewInput(BaseModel):

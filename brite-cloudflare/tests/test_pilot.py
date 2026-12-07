@@ -27,8 +27,8 @@ def test_end_to_end():
       await call(v,'POST','/api/training/acknowledge',{'synthetic_only':True,'evidence_rule':True,'urgent_rule':True})
       cv=(await call(v,'POST',f'/api/campaigns/{c}/conversations',{'scenario_id':s,'model_id':m},201)).json()['id']
       await call(o,'GET',f'/api/conversations/{cv}',code=404)
-      await call(v,'POST',f'/api/conversations/{cv}/turns',{'prompt':'Fictional patient question','synthetic_only':False},422)
-      res=await call(v,'POST',f'/api/conversations/{cv}/turns',{'prompt':'Fictional patient question','synthetic_only':True});assert 'Synthetic demo response' in res.text and '"type": "done"' in res.text
+      await call(v,'POST',f'/api/conversations/{cv}/turns',{'prompt':''},422)
+      res=await call(v,'POST',f'/api/conversations/{cv}/turns',{'prompt':'Fictional patient question'});assert 'Synthetic demo response' in res.text and '"type": "done"' in res.text
       detail=(await call(v,'GET',f'/api/conversations/{cv}')).json();assert 'model_snapshot' not in detail and detail['turns'][0]['status']=='complete';turn=detail['turns'][0]['id']
       await call(v,'POST',f'/api/conversations/{cv}/submit',code=409)
       await call(v,'PUT',f'/api/conversations/{cv}/tasks/{t}')

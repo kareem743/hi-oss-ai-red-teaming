@@ -13,14 +13,14 @@ class Feed:
         self.offline = False
         self.calls = 0
 
-    async def fetch(self, url, options=None):
+    async def fetch(self, url, *, headers=None):
         self.calls += 1
         if self.offline:
             raise OSError('offline')
         single = 'id' in parse_qs(urlsplit(url).query)
         payload = self.item if single else dict(items=[self.item] if self.item else [], next_cursor=None)
         if urlsplit(url).path=='/incidents/source' and payload:
-            self.reader=options['headers']['X-Brite-Email']
+            self.reader=headers['X-Brite-Email']
             payload={**payload,'source':dict(name='Example source',text='The full synthetic account.',kind='full',url='https://example.org/source',credit=None,license_url=None)}
         class Result:
             status = 404 if single and not payload else 200

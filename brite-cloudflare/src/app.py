@@ -1,4 +1,4 @@
-import asyncio,csv,io,json,sys,uuid,hashlib,time
+import asyncio,csv,io,json,uuid,hashlib,time
 from urllib.parse import urlencode
 from typing import Literal
 from fastapi import FastAPI, Depends, HTTPException, Request
@@ -366,12 +366,7 @@ async def medcrawl_incidents(req, *, reader_email=None, **params):
     try:
         binding = req.scope['brite_env'].MEDCRAWL_INCIDENTS
         if reader_email:
-            options = {'headers': {'X-Brite-Email': reader_email}}
-            if sys.platform == 'emscripten':
-                from js import Object
-                from pyodide.ffi import to_js
-                options = to_js(options, dict_converter=Object.fromEntries)
-            response = await binding.fetch(url, options)
+            response = await binding.fetch(url, headers={'X-Brite-Email': reader_email})
         else:
             response = await binding.fetch(url)
         if response.status == 200:

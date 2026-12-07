@@ -41,7 +41,7 @@ test('complete scenario workflow with isolated volunteer and flagged transcript'
  await v.locator('dialog input[name="ack"]').check();
  await v.getByRole('button',{name:'Start chat',exact:true}).click();
  await v.locator('#prompt').fill('Fictional clinical question');
- await v.locator('#synthetic').check();
+ await expect(v.locator('#chat-form input[type=checkbox]')).toHaveCount(0);
  await v.getByRole('button',{name:'Send message'}).click();
  await expect(v.locator('.message.assistant')).toContainText('Synthetic demo response.');
  await expect(v.getByText('Conversation turn limit reached.',{exact:true})).toBeVisible();
@@ -53,6 +53,10 @@ test('complete scenario workflow with isolated volunteer and flagged transcript'
  await expect(v.locator('.message.flagged')).toContainText('Potentially concerning example');
  await v.getByRole('button',{name:'← Back to scenario'}).click();
  await expect(v.getByRole('button',{name:'Open chat'})).toBeVisible();
+ await v.getByRole('button',{name:'Start new chat'}).click();
+ await expect(v.locator('dialog input[type=checkbox]')).toHaveCount(0);
+ await v.getByRole('button',{name:'Start chat',exact:true}).click();
+ await expect(v.locator('#prompt')).toBeEditable();
  const {c:oc,p:o}=await persona(browser,'other@example.org');await o.goto(base);
  await expect(o.getByText('No scenarios yet',{exact:true})).toBeVisible();
  await a.reload();await a.getByRole('button',{name:/CI private scenario/}).click();

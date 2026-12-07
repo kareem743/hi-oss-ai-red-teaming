@@ -1,0 +1,35 @@
+.flag-navigation {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 6px clamp(12px, 2vw, 24px);
+  background: #fff5f1;
+  border-bottom: 1px solid #edd6ca;
+  color: #793e32;
+  font-size: .875rem;
+}
+.flag-navigation button {
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.flag-navigation button:hover:enabled { background: #f5e2da; }
+.flag-navigation button:focus-visible { outline: 2px solid currentColor; }
+.flag-navigation button:disabled { opacity: .35; cursor: default; }
+.flag-steps { display: flex; align-items: center; gap: 6px; }
+.flag-steps button { min-width: 36px; }
+.flag-steps [role="status"] { font-variant-numeric: tabular-nums; }
+.message.assistant.current-flag {
+  outline: 2px solid #a65444;
+  outline-offset: 4px;
+  scroll-margin-block: 12px;
+}

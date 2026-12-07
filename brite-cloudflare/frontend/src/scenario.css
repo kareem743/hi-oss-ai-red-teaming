@@ -87,3 +87,6 @@
  .incident-drawer .incident-options{height:auto;max-height:24dvh;border-right:0;border-bottom:1px solid var(--line)}
  .incident-drawer .incident-reader{height:auto;max-height:none;overflow:visible}
 }
+
+.chat-shell .flag-navigation { position: sticky; top: 0; z-index: 1; }
+.chat-shell .current-flag { scroll-margin-block-start: 76px; }

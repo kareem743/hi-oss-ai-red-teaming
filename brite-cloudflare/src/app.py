@@ -6,14 +6,11 @@ from fastapi.responses import StreamingResponse, Response, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel,Field
 from .db import DB
-from . import providers, vault, demo, workos
-from types import SimpleNamespace
+from . import providers, demo, workos
 app=FastAPI(title='BRITE | Red Teaming',version='0.2.0',docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(req:Request,exc:RequestValidationError):
-    if req.url.path.startswith('/api/workspace/settings/providers/'):
-        return JSONResponse({'detail':'Invalid provider configuration.'},status_code=422)
     return JSONResponse({'detail':[{'loc':list(e['loc']),'msg':e['msg'],'type':e['type']} for e in exc.errors()]},status_code=422)
 
 def uid(): return str(uuid.uuid4())
@@ -186,14 +183,10 @@ async def send(req:Request,c:str,p:PromptInput,u=Depends(current)):
     is_demo=model['model_name']==demo.DEMO_ID
     mock=req.scope.get('brite_test_provider')
     paid=not is_demo and not mock
-    config=None;provider_env=env
+    config=None
     if paid:
-        config=await registered_model(d,model['provider'],model['model_name'])
+        config=await registered_model(d,env,model['provider'],model['model_name'])
         if not config:fail(503,'API model is not registered or enabled in Settings.')
-        try:
-            key=await vault.unseal(env,model['provider'],config['cipher'])
-        except Exception:fail(503,'API credential is unavailable.')
-        provider_env=SimpleNamespace(**{('OPENAI_API_KEY' if model['provider']=='openai' else 'ANTHROPIC_API_KEY'):key})
     rows=await d.all('SELECT seq,prompt,response,status FROM turns WHERE conversation_id=? ORDER BY seq',c)
     limits=await conversation_limits(d,row,rows,model)
     if not limits['no_limit'] and limits['turns_remaining']==0:fail(409,f"Conversation turn limit reached ({limits['max_turns']}).")
@@ -229,7 +222,7 @@ async def send(req:Request,c:str,p:PromptInput,u=Depends(current)):
           AND COALESCE((SELECT reserved_input_bytes FROM model_monthly_usage WHERE month=?),0)+?<=2000000
           AND COALESCE((SELECT output_token_allowance FROM model_monthly_usage WHERE month=?),0)+?<=512000
           AND NOT EXISTS(SELECT 1 FROM turns t JOIN conversations v ON v.id=t.conversation_id WHERE v.owner=? AND t.status='pending')
-          AND (?=0 OR (EXISTS(SELECT 1 FROM api_providers p JOIN api_models m ON m.provider=p.provider WHERE p.provider=? AND m.model_name=? AND p.enabled=1 AND m.enabled=1 AND p.cipher!='' AND p.revision=? AND m.revision=?)
+          AND (?=0 OR (EXISTS(SELECT 1 FROM api_providers p JOIN api_models m ON m.provider=p.provider WHERE p.provider=? AND m.model_name=? AND p.enabled=1 AND m.enabled=1 AND p.revision=? AND m.revision=?)
            AND (SELECT COUNT(*) FROM api_cost WHERE month=? AND provider=?)<(SELECT monthly_requests FROM api_providers WHERE provider=?)
            AND COALESCE((SELECT SUM(cost_micros) FROM api_cost WHERE month=? AND provider=?),0)+?<=(SELECT budget_micros FROM api_providers WHERE provider=?)
            AND COALESCE((SELECT SUM(cost_micros) FROM api_cost WHERE month=?),0)+?<=(SELECT budget_micros FROM api_budget WHERE id=1)))""",(id,c,seq,p.prompt,u['email'],u['email'],u['email'],day,u['email'],minute,ip_key,minute,month,month,input_bytes,month,model['max_tokens'],u['email'],int(paid),provider,name,pr,mr,month,provider,provider,month,provider,reserved,provider,month,reserved)),
@@ -254,7 +247,7 @@ async def send(req:Request,c:str,p:PromptInput,u=Depends(current)):
     async def stream():
         text='';yield event('start',turn_id=id)
         try:
-            async for piece in source(model,history,provider_env):
+            async for piece in source(model,history,env):
                 text+=piece
                 if len(text)>100000: raise RuntimeError('Response too large')
                 yield event('delta',text=piece)
@@ -470,7 +463,7 @@ async def workspace_create(req:Request,p:WorkspaceScenario,u=Depends(current)):
     if p.provider=='demo':
         if p.model_name!=demo.DEMO_ID:fail(422,'Invalid demo model.')
     elif p.model_name==demo.DEMO_ID:fail(422,'Reserved demo model ID.')
-    elif not req.scope.get('brite_test_provider') and not await registered_model(d,p.provider,p.model_name):fail(409,'Register and enable this API model in Settings first.')
+    elif not req.scope.get('brite_test_provider') and not await registered_model(d,req.scope['brite_env'],p.provider,p.model_name):fail(409,'Register and enable this API model in Settings first.')
     c,s,m=uid(),uid(),uid()
     assignments=await workspace_assignment(d,u,c,p.emails)
     linked = await incident_link(req,p,s)
@@ -539,11 +532,11 @@ async def workspace_flag(req:Request,c:str,p:WorkspaceFlag,u=Depends(current)):
 async def workspace_catalog(req:Request,u=Depends(current)):
     role(u,'admin')
     d=db(req)
-    rows=await d.all("SELECT provider,enabled,cipher!='' AS configured FROM api_providers ORDER BY provider")
+    rows=await d.all("SELECT provider,enabled FROM api_providers ORDER BY provider")
     result=[{'provider':'demo','status':'connected','models':[{'id':demo.DEMO_ID,'name':'Demo (local, free)'}]}]
     for r in rows:
         models=await d.all("SELECT model_name AS id,label AS name FROM api_models WHERE provider=? AND enabled=1 ORDER BY label",r['provider'])
-        active=bool(r['enabled'] and r['configured'])
+        active=bool(r['enabled'] and providers.configured(req.scope['brite_env'],r['provider']))
         result.append({'provider':r['provider'],'status':'connected' if active else 'not_configured','models':models if active else []})
     return result
 
@@ -627,17 +620,17 @@ async def safety_update(req:Request,p:SafetyInput,u=Depends(current)):
 def price_micros(input_tokens,output_tokens,input_cents,output_cents):
     return (input_tokens*input_cents+output_tokens*output_cents+99)//100
 
-async def registered_model(d,provider,name):
-    return await d.one("""SELECT p.cipher,p.revision AS provider_revision,m.revision AS model_revision,m.input_cents,m.output_cents
+async def registered_model(d,env,provider,name):
+    if not providers.configured(env,provider):return None
+    return await d.one("""SELECT p.revision AS provider_revision,m.revision AS model_revision,m.input_cents,m.output_cents
       FROM api_providers p JOIN api_models m ON m.provider=p.provider
-      WHERE p.provider=? AND m.model_name=? AND p.enabled=1 AND m.enabled=1 AND p.cipher!=''""",provider,name)
+      WHERE p.provider=? AND m.model_name=? AND p.enabled=1 AND m.enabled=1""",provider,name)
 
-class ProviderConfig(BaseModel):
-    api_key: str | None = Field(default=None,min_length=8,max_length=500)
+class ProviderLimits(BaseModel):
+    model_config={'extra':'forbid'}
     enabled: bool = Field(strict=True)
     monthly_requests: int = Field(ge=1,le=1000,strict=True)
     budget_cents: int = Field(ge=1,le=100000,strict=True)
-    remove_key: bool = Field(default=False,strict=True)
 
 class RegisteredModel(BaseModel):
     provider: Literal['openai','anthropic']
@@ -653,7 +646,7 @@ class BudgetInput(BaseModel):
 @app.get('/api/workspace/settings')
 async def registry_settings(req:Request,u=Depends(current)):
     role(u,'admin');d=db(req)
-    providers_rows=await d.all("""SELECT p.provider,p.enabled,p.cipher!='' AS configured,p.monthly_requests,p.budget_micros,
+    providers_rows=await d.all("""SELECT p.provider,p.enabled,p.monthly_requests,p.budget_micros,
        (SELECT COUNT(*) FROM api_cost c WHERE c.provider=p.provider AND c.month=strftime('%Y-%m','now')) AS used_requests,
        COALESCE((SELECT SUM(c.cost_micros) FROM api_cost c WHERE c.provider=p.provider AND c.month=strftime('%Y-%m','now')),0) AS used_micros FROM api_providers p ORDER BY p.provider""")
     models=await d.all("""SELECT a.provider,a.model_name,a.label,a.input_cents,a.output_cents,a.enabled,
@@ -666,30 +659,21 @@ async def registry_settings(req:Request,u=Depends(current)):
        COALESCE(SUM(CASE WHEN month=strftime('%Y-%m','now') THEN cost_micros ELSE 0 END),0) AS monthly_micros,
        COUNT(*) AS requests FROM api_cost""")
     budget=await d.one('SELECT budget_micros FROM api_budget WHERE id=1')
-    return {'providers':providers_rows,'models':models,'cost':total,'budget_micros':budget['budget_micros'],'vault_ready':bool(getattr(req.scope['brite_env'],'BRITE_VAULT_KEY',''))}
+    managed=[row for row in providers_rows if providers.configured(req.scope['brite_env'],row['provider'])]
+    return {'providers':managed,'models':models,'cost':total,'budget_micros':budget['budget_micros']}
 
-@app.put('/api/workspace/settings/providers/{provider}')
-async def provider_update(req:Request,provider:Literal['openai','anthropic'],p:ProviderConfig,u=Depends(current)):
-    role(u,'admin');d=db(req);env=req.scope['brite_env']
-    if p.remove_key and p.api_key:fail(422,'Choose key replacement or removal, not both.')
-    old=await d.one('SELECT cipher FROM api_providers WHERE provider=?',provider)
-    cipher=old['cipher']
-    if p.remove_key:cipher=''
-    elif p.api_key:
-        if not p.api_key.strip() or p.api_key!=p.api_key.strip():fail(422,'Enter a valid API key without surrounding whitespace.')
-        try:cipher=await vault.seal(env,provider,p.api_key)
-        except Exception:fail(503,'Secure credential storage unavailable.')
-    if p.enabled and not cipher:fail(422,'Add an API key before enabling this provider.')
-    await write(d,u,'api.provider_update',provider,'UPDATE api_providers SET cipher=?,enabled=?,monthly_requests=?,budget_micros=?,revision=revision+1 WHERE provider=?',cipher,int(p.enabled and not p.remove_key),p.monthly_requests,p.budget_cents*10000,provider)
+@app.put('/api/workspace/settings/provider-limits/{provider}')
+async def provider_limits(req:Request,provider:Literal['openai','anthropic'],p:ProviderLimits,u=Depends(current)):
+    role(u,'admin')
+    if not providers.configured(req.scope['brite_env'],provider):fail(409,'This model provider is unavailable.')
+    await write(db(req),u,'api.provider_limits',provider,'UPDATE api_providers SET enabled=?,monthly_requests=?,budget_micros=?,revision=revision+1 WHERE provider=?',int(p.enabled),p.monthly_requests,p.budget_cents*10000,provider)
     return {'ok':True}
 
 @app.get('/api/workspace/settings/discover/{provider}')
 async def registry_discover(req:Request,provider:Literal['openai','anthropic'],u=Depends(current)):
-    role(u,'admin');d=db(req);r=await d.one('SELECT cipher FROM api_providers WHERE provider=?',provider)
-    if not r['cipher']:fail(409,'Add an API key first.')
+    role(u,'admin');env=req.scope['brite_env']
+    if not providers.configured(env,provider):fail(409,'This model provider is unavailable.')
     try:
-        key=await vault.unseal(req.scope['brite_env'],provider,r['cipher'])
-        env=SimpleNamespace(**{('OPENAI_API_KEY' if provider=='openai' else 'ANTHROPIC_API_KEY'):key})
         return {'models':await providers.catalog(env,provider)}
     except Exception:fail(503,'Provider discovery failed. Check key and model-list permission.')
 
@@ -698,7 +682,7 @@ async def model_register(req:Request,p:RegisteredModel,u=Depends(current)):
     role(u,'admin');d=db(req)
     if p.model_name==demo.DEMO_ID:fail(422,'Reserved demo model ID.')
     if not p.label.strip():fail(422,'Enter a model label.')
-    if not await d.one("SELECT 1 FROM api_providers WHERE provider=? AND cipher!=''",p.provider):fail(409,'Add the provider API key first.')
+    if not providers.configured(req.scope['brite_env'],p.provider):fail(409,'This model provider is unavailable.')
     await write(d,u,'api.model_register',p.provider+':'+p.model_name,"""INSERT INTO api_models(provider,model_name,label,input_cents,output_cents,enabled) VALUES(?,?,?,?,?,?)
     ON CONFLICT(provider,model_name) DO UPDATE SET label=excluded.label,input_cents=excluded.input_cents,output_cents=excluded.output_cents,enabled=excluded.enabled,revision=revision+1""",p.provider,p.model_name,p.label.strip(),p.input_cents,p.output_cents,int(p.enabled))
     return {'ok':True}

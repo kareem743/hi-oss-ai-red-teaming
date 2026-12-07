@@ -1,6 +1,6 @@
 # API management and Demo
 
-Admin Settings is the source of truth. OpenAI and Anthropic keys are AES-256-GCM encrypted in D1 with a separate Cloudflare Worker secret BRITE_VAULT_KEY (32 random bytes, base64). Never return keys or ciphertext to browsers; keys can be replaced or removed. Preserve the master secret when deploying; do not rotate without re-encrypting existing keys. Only fixed provider URLs are used. No key is configured by default.
+The Worker reads deployment-managed provider secrets from its environment. Admins can manage model availability, pricing and spending limits for providers configured by the deployment. The local demo runs without a provider secret.
 
 Register exact model ID, label, and current input/output rates in USD per million tokens. Discovery lists candidates from the provider, but no prices are inferred. Enabled registered models appear in scenario creation. Disabling a model/provider stops new requests even for existing scenarios; transcripts remain intact. Settings shows linked scenario counts. Demo is an embedded tiny word-transition generator, not a neural LLM or a clinical assistant. It makes no provider request and incurs no provider cost, but normal platform usage controls apply.
 

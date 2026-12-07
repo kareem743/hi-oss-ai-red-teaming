@@ -27,10 +27,21 @@ const statusText = {
   unavailable:'MedCrawl is unavailable. The current approval could not be checked.',
 };
 
+function medcrawlLink(id) {
+  const demo=location.pathname.startsWith('/demo/tools/');
+  const path=demo?'/demo/tools/medcrawl/':'/workspace/medcrawl/';
+  const portal=document.querySelector('.brite-navigation a')?.origin;
+  const origin=demo||location.pathname.startsWith('/workspace/')?location.origin:
+    (portal||'https://brite-tools.kareem-8ed.workers.dev');
+  const url=new URL(path,origin);
+  url.hash='reports?report='+encodeURIComponent(id);
+  return `<a class="btn small" href="${esc(url.href)}" target="_blank" rel="noopener noreferrer">Open incident in MedCrawl</a>`;
+}
+
 export function sourceNotice(source) {
   if (!source) return '';
   return `<aside class="incident-notice ${source.status==='approved'?'':'attention'}">
-    <strong>MedCrawl report ${esc(source.id)}</strong><p>${esc(statusText[source.status])}</p></aside>`;
+    <strong>MedCrawl report ${esc(source.id)}</strong><p>${esc(statusText[source.status])}</p>${medcrawlLink(source.id)}</aside>`;
 }
 
 function incidentDate(item) {
@@ -151,7 +162,7 @@ export function mountIncidentPanel(workspace,api,preferredId) {
     showCurrent();
     paging.innerHTML = cursor ? '<button class="btn small" type="button" data-feed="more">Load more incidents</button>' : '';
     panel.querySelector('.empty-paging').innerHTML=!items.size?paging.innerHTML:'';
-    link.innerHTML = selected ? `<strong>Linked report · ${esc(selected.id)}</strong>
+    link.innerHTML = selected ? `<strong>Linked report · ${esc(selected.id)}</strong> ${medcrawlLink(selected.id)}
       <button type="button" class="btn small" data-feed="unlink">Remove link</button>` : '';
   }
 

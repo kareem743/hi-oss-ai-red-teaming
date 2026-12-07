@@ -92,7 +92,8 @@ test('verified applicant approval then blacklist in admin interface',async({brow
 
 test('admin settings and demo target are connected',async({browser})=>{
  const {c,p}=await persona(browser,'admin@example.org');await p.goto(base);await p.getByRole('button',{name:'Settings',exact:true}).click();
- await expect(p.getByRole('heading',{name:'API management'})).toBeVisible();
+ await expect(p.locator('input[type=password]')).toHaveCount(0);
+ await expect(p.getByRole('button',{name:'Remove key'})).toHaveCount(0);
  await expect(p.getByText('Total tracked API cost')).toBeVisible();
  await p.locator('#api-budget-form input').fill('12.50');await p.getByRole('button',{name:'Save budget',exact:true}).click();
  await expect(p.locator('#api-budget-form input')).toHaveValue('12.50');

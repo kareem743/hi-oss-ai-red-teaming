@@ -8,10 +8,15 @@ test('actual local D1 binding: migrations, parameter binding, rollback, constrai
  const db=await mf.getD1Database('DB');
  const files=(await readdir('../migrations')).filter(x=>x.endsWith('.sql')).sort();
  for(const file of files){
+  if(file==='0011_retire_provider_credentials.sql'){
+   await db.prepare("UPDATE api_providers SET cipher='obsolete-test-value' WHERE provider='openai'").run();
+  }
   const sql=await readFile('../migrations/'+file,'utf8');
   const statements=sql.split(';').map(x=>x.trim()).filter(x=>x&&!x.startsWith('PRAGMA foreign_keys'));
   await db.batch(statements.map(x=>db.prepare(x)));
  }
+ assert.equal((await db.prepare("SELECT encrypted_value FROM retired_provider_credentials WHERE provider='openai'").first()).encrypted_value,'obsolete-test-value');
+ assert.ok(!(await db.prepare('PRAGMA table_info(api_providers)').all()).results.some(c=>c.name==='cipher'));
  await db.prepare("INSERT INTO campaigns(id,title,description) VALUES('limits','Test','Test')").run();
  await db.prepare("INSERT INTO scenarios(id,campaign_id,title,instructions) VALUES('s','limits','Test','Test')").run();
  const limits=await db.prepare("SELECT max_turns,max_context_chars FROM scenarios WHERE id='s'").first();

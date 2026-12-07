@@ -5,7 +5,14 @@ export const incidentPanel = `<section class="panel incident-library" id="incide
   <button type="button" class="btn small" data-feed="refresh">Refresh incidents</button></header>
   <div class="incident-split" hidden>
     <nav class="incident-options" aria-label="Choose an incident"><div class="incident-cards"></div><div class="incident-paging"></div></nav>
-    <article class="incident-reader" aria-label="Selected incident" tabindex="0"></article>
+    <article class="incident-reader" aria-label="Selected incident" tabindex="0">
+      <div class="incident-navigation" role="group" aria-label="Browse incidents">
+        <span data-position role="status"></span>
+        <button class="btn small" type="button" data-feed="previous" aria-label="Previous incident">← Previous</button>
+        <button class="btn small" type="button" data-feed="next" aria-label="Next incident">Next →</button>
+      </div>
+      <div data-incident-detail></div>
+    </article>
   </div>
   <div class="empty-paging"></div><p class="incident-status" role="status"></p><div class="incident-link"></div></section>`;
 
@@ -54,6 +61,7 @@ export function mountIncidentPanel(form,api) {
   const split=panel.querySelector('.incident-split');
   const reader=panel.querySelector('.incident-reader');
   const cards = panel.querySelector('.incident-cards');
+  const options = panel.querySelector('.incident-options');
   const paging = panel.querySelector('.incident-paging');
   const status = panel.querySelector('.incident-status');
   const link = panel.querySelector('.incident-link');
@@ -61,11 +69,33 @@ export function mountIncidentPanel(form,api) {
   const items = new Map();
   let cursor = null, selected = null, currentId = null, busy = false;
 
+  function showCurrent() {
+    const current=items.get(currentId);
+    const position=[...items.keys()].indexOf(currentId);
+    reader.querySelector('[data-position]').textContent=current?'Incident '+(position+1)+' of '+items.size+(cursor?'+':''):'';
+    reader.querySelector('[data-feed="previous"]').disabled=position<=0;
+    reader.querySelector('[data-feed="next"]').disabled=position<0||(position===items.size-1&&!cursor);
+    reader.querySelector('[data-incident-detail]').innerHTML=detail(current,selected);
+    for(const button of cards.querySelectorAll('button')){
+      button.setAttribute('aria-current',String(button.dataset.id===currentId));
+    }
+  }
+
+  function selectIncident(id) {
+    currentId=id;
+    showCurrent();
+    reader.scrollTop=0;
+    const row=cards.querySelector('[aria-current="true"]').getBoundingClientRect();
+    const list=options.getBoundingClientRect();
+    if(row.top<list.top)options.scrollTop+=row.top-list.top;
+    else if(row.bottom>list.bottom)options.scrollTop+=row.bottom-list.bottom;
+  }
+
   function draw() {
     if (!items.has(currentId)) currentId=items.keys().next().value ?? null;
     split.hidden=!items.size;
     cards.innerHTML=[...items.values()].map(item=>option(item,item.id===currentId)).join('');
-    reader.innerHTML=detail(items.get(currentId),selected);
+    showCurrent();
     paging.innerHTML = cursor ? '<button class="btn small" type="button" data-feed="more">Load more incidents</button>' : '';
     panel.querySelector('.empty-paging').innerHTML=!items.size?paging.innerHTML:'';
     link.innerHTML = selected ? `<strong>Linked report · ${esc(selected.id)}</strong>
@@ -108,13 +138,19 @@ export function mountIncidentPanel(form,api) {
       status.textContent='Link removed. Your instructions are still in the editor.';
       return;
     }
+    if (action==='previous'||action==='next') {
+      if (busy) return;
+      const from=currentId;
+      const target=[...items.keys()].indexOf(from)+(action==='previous'?-1:1);
+      if (target===items.size&&cursor) await load(true);
+      const id=[...items.keys()][target];
+      if (id&&currentId===from) selectIncident(id);
+      return;
+    }
     const item=items.get(button.dataset.id);
     if (!item) return;
     if (action==='view') {
-      currentId=item.id;
-      for (const other of cards.querySelectorAll('button')) other.setAttribute('aria-current',String(other===button));
-      reader.innerHTML=detail(item,selected);
-      reader.scrollTop=0;
+      selectIncident(item.id);
       return;
     }
     if (action==='copy') {

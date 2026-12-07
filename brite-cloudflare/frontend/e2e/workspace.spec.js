@@ -125,14 +125,30 @@ test('an administrator can copy an approved excerpt and use it in a scenario', a
 test('admin browses incidents beside the excerpt and keeps the scenario draft', async ({browser})=>{
   const {c,p}=await persona(browser,'admin@example.org');
   const items=Array.from({length:20},(_,i)=>({id:'report-'+i,type:'Incident '+i,excerpt:'Approved excerpt '+i,month:'2026-12',revision:'a'.repeat(64)}));
-  await p.route('**/api/workspace/incidents',r=>r.fulfill({json:{items,next_cursor:null}}));
+  await p.route('**/api/workspace/incidents',r=>r.fulfill({json:{items,next_cursor:'next-page'}}));
+  await p.route('**/api/workspace/incidents?cursor=next-page',r=>r.fulfill({json:{
+    items:[{...items[0],id:'report-20',type:'Incident 20',excerpt:'Approved excerpt 20'}],next_cursor:null,
+  }}));
   await p.goto(base);
-  await p.getByRole('button',{name:'See approved incidents',exact:true}).click();
+  const create=p.getByRole('button',{name:'Create case',exact:true});
+  const open=p.getByRole('button',{name:'See approved incidents',exact:true});
+  await expect(create).toBeVisible();
+  expect((await open.boundingBox()).x).toBeGreaterThan((await create.boundingBox()).x);
+  await open.click();
   const reader=p.locator('.incident-reader');
+  await expect(reader).toContainText('Approved excerpt 0');
+  await expect(reader.getByRole('button',{name:'Previous incident'})).toBeDisabled();
+  await reader.getByRole('button',{name:'Next incident'}).click();
+  await expect(reader).toContainText('Approved excerpt 1');
+  await reader.getByRole('button',{name:'Previous incident'}).click();
   await expect(reader).toContainText('Approved excerpt 0');
   await p.getByRole('button',{name:/Select incident 19\b/i}).click();
   await expect(reader).toContainText('Approved excerpt 19');
   expect(await p.locator('.incident-options').evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await reader.getByRole('button',{name:'Next incident'}).click();
+  await expect(reader).toContainText('Approved excerpt 20');
+  await expect(reader.getByRole('button',{name:'Next incident'})).toBeDisabled();
+  await reader.getByRole('button',{name:'Previous incident'}).click();
   await p.locator('#title').fill('My draft');
   await reader.getByRole('button',{name:'Use in scenario'}).click();
   await expect(p.locator('#description')).toHaveValue('Approved excerpt 19');

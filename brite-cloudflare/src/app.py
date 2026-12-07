@@ -360,11 +360,15 @@ class WorkspaceScenario(BaseModel):
     source_incident_revision: str | None = Field(default=None,pattern=r'^[0-9a-f]{64}$')
 
 
-async def medcrawl_incidents(req, **params):
-    url = 'https://medcrawl.internal/incidents?' + urlencode(params)
+async def medcrawl_incidents(req, *, reader_email=None, **params):
+    path = '/incidents/source' if reader_email else '/incidents'
+    url = 'https://medcrawl.internal' + path + '?' + urlencode(params)
     try:
         binding = req.scope['brite_env'].MEDCRAWL_INCIDENTS
-        response = await binding.fetch(url)
+        if reader_email:
+            response = await binding.fetch(url, headers={'X-Brite-Email': reader_email})
+        else:
+            response = await binding.fetch(url)
         if response.status == 200:
             return json.loads(await response.text())
     except Exception:
@@ -380,6 +384,15 @@ async def medcrawl_incidents(req, **params):
 async def workspace_incidents(req:Request,cursor:str | None=None,u=Depends(current)):
     role(u,'admin')
     return await medcrawl_incidents(req,**({'cursor':cursor} if cursor else {}))
+
+
+@app.get('/api/workspace/incidents/{incident_id}/source')
+async def incident_source(incident_id:str,req:Request,u=Depends(current)):
+    role(u,'admin')
+    item=await medcrawl_incidents(req,id=incident_id,reader_email=u['email'])
+    if item is None:
+        fail(404,'This incident is no longer approved.')
+    return JSONResponse(item,headers={'Cache-Control':'no-store'})
 
 
 async def incident_link(req, p, scenario_id):

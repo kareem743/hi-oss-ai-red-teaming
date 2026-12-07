@@ -13,12 +13,15 @@ class Feed:
         self.offline = False
         self.calls = 0
 
-    async def fetch(self, url):
+    async def fetch(self, url, *, headers=None):
         self.calls += 1
         if self.offline:
             raise OSError('offline')
         single = 'id' in parse_qs(urlsplit(url).query)
         payload = self.item if single else dict(items=[self.item] if self.item else [], next_cursor=None)
+        if urlsplit(url).path=='/incidents/source' and payload:
+            self.reader=headers['X-Brite-Email']
+            payload={**payload,'source':dict(name='Example source',text='The full synthetic account.',kind='full',url='https://example.org/source',credit=None,license_url=None)}
         class Result:
             status = 404 if single and not payload else 200
             async def text(self):
@@ -43,8 +46,12 @@ def test_source_permissions_validation_and_history():
         async with client('admin') as a,client('volunteer') as v,client('reviewer') as r:
             for other in [v,r]:
                 assert (await other.get(incidents)).status_code == 403
+                assert (await other.get(incidents+'/report-1/source')).status_code == 403
             assert feed.calls == 0
             item = (await a.get(incidents)).json()['items'][0]
+            full=await a.get(incidents+'/report-1/source',headers={'X-Brite-Email':'spoofed@example.org'})
+            assert full.status_code==200 and full.json()['source']['kind']=='full'
+            assert feed.reader=='admin@example.org'
             linked = dict(**manual,source_incident_id=item['id'],source_incident_revision=item['revision'])
             result = await a.post(path,json=linked)
             assert result.status_code == 201,result.text
@@ -55,6 +62,7 @@ def test_source_permissions_validation_and_history():
             assert (await a.get(detail)).json()['source_incident']['status'] == 'updated'
             assert (await a.post(path,json=linked)).status_code == 409
             feed.item = None
+            assert (await a.get(incidents+'/report-1/source')).status_code==404
             withdrawn = (await a.get(detail)).json()
             assert withdrawn['source_incident']['status'] == 'withdrawn'
             assert withdrawn['description'] == manual['description']
